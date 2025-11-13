@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#667eea">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>LoRa GPS Tracker</title>
+    
+    <!-- MQTT.js desde CDN -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            padding: 30px;
+            max-width: 400px;
+            width: 100%;
+        }
+        
+        h1 {
+            text-align: center;
+            color: #667eea;
+            margin-bottom: 10px;
+            font-size: 24px;
+        }
+        
+        .subtitle {
+            text-align: center;
+            color: #999;
+            font-size: 12px;
+            margin-bottom: 20px;
+        }
+        
+        .status {
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            text-align: center;
+            font-weight: bold;
+            font-size: 14px;
+            transition: all 0.3s;
+        }
+        
+        .status.disconnected {
+            background: #fee;
+            color: #c33;
+        }
+        
+        .status.connected {
+            background: #efe;
+            color: #3c3;
+        }
+        
+        .status.tracking {
+            background: #eef;
+            color: #33c;
+        }
+        
+        .info-box {
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 15px;
+            margin-bottom: 12px;
+            border: 1px solid #e9ecef;
+        }
+        
+        .info-label {
+            color: #6c757d;
+            font-size: 11px;
+            margin-bottom: 5px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            font-weight: 600;
+        }
+        
+        .info-value {
+            color: #212529;
+            font-size: 18px;
+            font-weight: bold;
+            font-family: 'Courier New', monospace;
+        }
+        
+        button {
+            width: 100%;
+            padding: 16px;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        
+        button:active {
+            transform: scale(0.98);
+        }
+        
+        .btn-start {
+            background: linear-gradient(135deg, #4CAF50, #45a049);
+            color: white;
+            box-shadow: 0 4px 15px rgba(76, 175, 80, 0.4);
+        }
+        
+        .btn-start:hover {
+            box-shadow: 0 6px 20px rgba(76, 175, 80, 0.6);
+        }
+        
+        .btn-stop {
+            background: linear-gradient(135deg, #f44336, #da190b);
+            color: white;
+            box-shadow: 0 4px 15px rgba(244, 67, 54, 0.4);
+        }
+        
+        .btn-stop:hover {
+            box-shadow: 0 6px 20px rgba(244, 67, 54, 0.6);
+        }
+        
+        .stats {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-top: 20px;
+        }
+        
+        .stat-box {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 10px;
+            text-align: center;
+            border: 1px solid #e9ecef;
+        }
+        
+        .stat-label {
+            color: #6c757d;
+            font-size: 11px;
+            margin-bottom: 5px;
+            text-transform: uppercase;
+            font-weight: 600;
+        }
+        
+        .stat-value {
+            color: #667eea;
+            font-size: 24px;
+            font-weight: bold;
+        }
+        
+        .footer {
+            text-align: center;
+            margin-top: 20px;
+            color: #999;
+            font-size: 11px;
+        }
+        
+        .log {
+            max-height: 150px;
+            overflow-y: auto;
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 10px;
+            margin-top: 15px;
+            font-family: 'Courier New', monospace;
+            font-size: 11px;
+            display: none;
+        }
+        
+        .log.active {
+            display: block;
+        }
+        
+        .log-entry {
+            padding: 2px 0;
+            color: #495057;
+        }
+        
+        .log-entry.success {
+            color: #28a745;
+        }
+        
+        .log-entry.error {
+            color: #dc3545;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        
+        .tracking .status {
+            animation: pulse 2s infinite;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📡 LoRa GPS Tracker</h1>
+        <div class="subtitle">Smartphone GPS to MQTT</div>
+        
+        <div id="status" class="status disconnected">
+            🔴 Desconectado
+        </div>
+        
+        <div class="info-box">
+            <div class="info-label">📍 Latitud</div>
+            <div id="lat" class="info-value">---.------</div>
+        </div>
+        
+        <div class="info-box">
+            <div class="info-label">📍 Longitud</div>
+            <div id="lon" class="info-value">---.------</div>
+        </div>
+        
+        <div class="info-box">
+            <div class="info-label">🎯 Precisión</div>
+            <div id="accuracy" class="info-value">--- m</div>
+        </div>
+        
+        <div class="info-box">
+            <div class="info-label">⏱️ Última actualización</div>
+            <div id="lastUpdate" class="info-value">--:--:--</div>
+        </div>
+        
+        <button id="startBtn" class="btn-start">▶ Iniciar Tracking</button>
+        <button id="stopBtn" class="btn-stop" style="display:none;">⏹ Detener</button>
+        
+        <div class="stats">
+            <div class="stat-box">
+                <div class="stat-label">Paquetes GPS</div>
+                <div id="packets" class="stat-value">0</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">Precisión</div>
+                <div id="satellites" class="stat-value">--</div>
+            </div>
+        </div>
+        
+        <div id="log" class="log"></div>
+        
+        <div class="footer">
+            v1.0 | MQTT via WebSocket
+        </div>
+    </div>
+
+    <script>
+        // ================================================================
+        // CONFIGURACIÓN
+        // ================================================================
+        
+        const CONFIG = {
+            MQTT_BROKER: 'wss://broker.hivemq.com:8884/mqtt',
+            DEVICE_ID: 'smartphone-01',
+            TOPIC_GPS: 'lora/nodes/smartphone-01/gps',
+            GPS_UPDATE_INTERVAL: 2000, // ms - cada cuanto actualizar GPS
+            LOG_MAX_ENTRIES: 50
+        };
+        
+        // ================================================================
+        // VARIABLES GLOBALES
+        // ================================================================
+        
+        let mqttClient = null;
+        let gpsWatchId = null;
+        let isTracking = false;
+        let packetCount = 0;
+        let lastGPSTime = null;
+        
+        // ================================================================
+        // ELEMENTOS DOM
+        // ================================================================
+        
+        const elements = {
+            status: document.getElementById('status'),
+            lat: document.getElementById('lat'),
+            lon: document.getElementById('lon'),
+            accuracy: document.getElementById('accuracy'),
+            lastUpdate: document.getElementById('lastUpdate'),
+            packets: document.getElementById('packets'),
+            satellites: document.getElementById('satellites'),
+            startBtn: document.getElementById('startBtn'),
+            stopBtn: document.getElementById('stopBtn'),
+            log: document.getElementById('log')
+        };
+        
+        // ================================================================
+        // FUNCIONES DE LOGGING
+        // ================================================================
+        
+        function addLog(message, type = 'info') {
+            const timestamp = new Date().toLocaleTimeString();
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${type}`;
+            entry.textContent = `[${timestamp}] ${message}`;
+            
+            elements.log.insertBefore(entry, elements.log.firstChild);
+            
+            // Limitar número de entradas
+            while (elements.log.children.length > CONFIG.LOG_MAX_ENTRIES) {
+                elements.log.removeChild(elements.log.lastChild);
+            }
+            
+            // Mostrar log si hay entradas
+            elements.log.classList.add('active');
+            
+            console.log(`[${timestamp}] ${message}`);
+        }
+        
+        // ================================================================
+        // FUNCIONES DE UI
+        // ================================================================
+        
+        function updateStatus(text, className) {
+            elements.status.textContent = text;
+            elements.status.className = `status ${className}`;
+            document.body.className = className;
+        }
+        
+        function updateGPSDisplay(lat, lon, accuracy) {
+            elements.lat.textContent = lat.toFixed(6);
+            elements.lon.textContent = lon.toFixed(6);
+            elements.accuracy.textContent = `${accuracy.toFixed(1)} m`;
+            
+            // Actualizar timestamp
+            const now = new Date();
+            elements.lastUpdate.textContent = now.toLocaleTimeString();
+            
+            // Estimar calidad basado en precisión
+            let quality = '❌';
+            if (accuracy < 10) quality = '🟢 Excelente';
+            else if (accuracy < 20) quality = '🟡 Buena';
+            else if (accuracy < 50) quality = '🟠 Regular';
+            else quality = '🔴 Baja';
+            
+            elements.satellites.textContent = quality;
+        }
+        
+        function showButtons(showStart) {
+            if (showStart) {
+                elements.startBtn.style.display = 'block';
+                elements.stopBtn.style.display = 'none';
+            } else {
+                elements.startBtn.style.display = 'none';
+                elements.stopBtn.style.display = 'block';
+            }
+        }
+        
+        // ================================================================
+        // MQTT
+        // ================================================================
+        
+        function connectMQTT() {
+            updateStatus('🟡 Conectando a MQTT...', 'disconnected');
+            addLog('Conectando a broker MQTT...');
+            
+            const clientId = `${CONFIG.DEVICE_ID}_${Math.random().toString(16).substr(2, 8)}`;
+            
+            mqttClient = mqtt.connect(CONFIG.MQTT_BROKER, {
+                clientId: clientId,
+                clean: true,
+                reconnectPeriod: 1000,
+                connectTimeout: 30 * 1000
+            });
+            
+            mqttClient.on('connect', () => {
+                addLog('✓ Conectado a MQTT broker', 'success');
+                updateStatus('🟢 Conectado - Listo para GPS', 'connected');
+            });
+            
+            mqttClient.on('error', (err) => {
+                addLog(`✗ Error MQTT: ${err.message}`, 'error');
+                updateStatus('🔴 Error de conexión MQTT', 'disconnected');
+            });
+            
+            mqttClient.on('reconnect', () => {
+                addLog('Reconectando a MQTT...');
+            });
+            
+            mqttClient.on('offline', () => {
+                addLog('MQTT desconectado', 'error');
+            });
+        }
+        
+        function publishGPS(lat, lon, accuracy) {
+            if (!mqttClient || !mqttClient.connected) {
+                addLog('✗ MQTT no conectado, no se puede publicar', 'error');
+                return false;
+            }
+            
+            const payload = {
+                device_id: CONFIG.DEVICE_ID,
+                timestamp: Date.now(),
+                lat: lat,
+                lon: lon,
+                accuracy: accuracy,
+                gps_valid: true,
+                source: 'smartphone'
+            };
+            
+            try {
+                mqttClient.publish(
+                    CONFIG.TOPIC_GPS,
+                    JSON.stringify(payload),
+                    { qos: 0 },
+                    (err) => {
+                        if (err) {
+                            addLog(`✗ Error publicando: ${err.message}`, 'error');
+                        } else {
+                            packetCount++;
+                            elements.packets.textContent = packetCount;
+                            addLog(`📡 GPS publicado: ${lat.toFixed(6)}, ${lon.toFixed(6)}`);
+                        }
+                    }
+                );
+                return true;
+            } catch (err) {
+                addLog(`✗ Excepción publicando: ${err.message}`, 'error');
+                return false;
+            }
+        }
+        
+        // ================================================================
+        // GPS
+        // ================================================================
+        
+        function startTracking() {
+            // Verificar soporte GPS
+            if (!navigator.geolocation) {
+                alert('❌ Tu navegador no soporta GPS');
+                addLog('✗ Geolocalización no disponible', 'error');
+                return;
+            }
+            
+            // Verificar conexión MQTT
+            if (!mqttClient || !mqttClient.connected) {
+                addLog('Esperando conexión MQTT...');
+                connectMQTT();
+                setTimeout(startTracking, 2000);
+                return;
+            }
+            
+            isTracking = true;
+            showButtons(false);
+            updateStatus('🔵 Tracking GPS activo', 'tracking');
+            addLog('✓ GPS tracking iniciado', 'success');
+            
+            // Opciones GPS para máxima precisión
+            const gpsOptions = {
+                enableHighAccuracy: true,
+                maximumAge: 0,
+                timeout: 10000
+            };
+            
+            // Iniciar watchPosition
+            gpsWatchId = navigator.geolocation.watchPosition(
+                onGPSSuccess,
+                onGPSError,
+                gpsOptions
+            );
+        }
+        
+        function stopTracking() {
+            if (gpsWatchId !== null) {
+                navigator.geolocation.clearWatch(gpsWatchId);
+                gpsWatchId = null;
+            }
+            
+            isTracking = false;
+            showButtons(true);
+            updateStatus('🟢 GPS detenido', 'connected');
+            addLog('✓ GPS tracking detenido', 'success');
+        }
+        
+        function onGPSSuccess(position) {
+            const lat = position.coords.latitude;
+            const lon = position.coords.longitude;
+            const accuracy = position.coords.accuracy;
+            const timestamp = position.timestamp;
+            
+            // Throttling - no actualizar más rápido que el intervalo configurado
+            if (lastGPSTime && (timestamp - lastGPSTime < CONFIG.GPS_UPDATE_INTERVAL)) {
+                return;
+            }
+            lastGPSTime = timestamp;
+            
+            // Actualizar UI
+            updateGPSDisplay(lat, lon, accuracy);
+            
+            // Publicar a MQTT
+            publishGPS(lat, lon, accuracy);
+        }
+        
+        function onGPSError(error) {
+            let errorMsg = 'Error GPS desconocido';
+            
+            switch(error.code) {
+                case error.PERMISSION_DENIED:
+                    errorMsg = '❌ Permiso GPS denegado - Permitir ubicación en el navegador';
+                    alert('Por favor, permite el acceso a la ubicación para usar esta app');
+                    break;
+                case error.POSITION_UNAVAILABLE:
+                    errorMsg = '⚠️ GPS no disponible - Verifica que GPS esté habilitado';
+                    break;
+                case error.TIMEOUT:
+                    errorMsg = '⏱️ Timeout GPS - Intentando de nuevo...';
+                    break;
+            }
+            
+            addLog(errorMsg, 'error');
+            updateStatus(errorMsg, 'disconnected');
+        }
+        
+        // ================================================================
+        // EVENT LISTENERS
+        // ================================================================
+        
+        elements.startBtn.addEventListener('click', startTracking);
+        elements.stopBtn.addEventListener('click', stopTracking);
+        
+        // ================================================================
+        // INICIALIZACIÓN
+        // ================================================================
+        
+        window.addEventListener('load', () => {
+            addLog('🚀 LoRa GPS Tracker iniciado');
+            addLog(`Device ID: ${CONFIG.DEVICE_ID}`);
+            addLog(`MQTT Topic: ${CONFIG.TOPIC_GPS}`);
+            
+            // Auto-conectar MQTT
+            connectMQTT();
+            
+            // Verificar soporte GPS
+            if ('geolocation' in navigator) {
+                addLog('✓ Geolocalización disponible');
+            } else {
+                addLog('✗ Geolocalización NO disponible', 'error');
+                alert('❌ Tu navegador no soporta GPS');
+            }
+        });
+        
+        // Prevenir cierre accidental
+        window.addEventListener('beforeunload', (e) => {
+            if (isTracking) {
+                e.preventDefault();
+                e.returnValue = '¿Detener el tracking GPS?';
+                return e.returnValue;
+            }
+        });
+        
+        // Mantener pantalla activa si es posible
+        if ('wakeLock' in navigator) {
+            let wakeLock = null;
+            
+            async function requestWakeLock() {
+                try {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                    addLog('✓ Screen wake lock activado');
+                } catch (err) {
+                    addLog(`Wake lock error: ${err.message}`);
+                }
+            }
+            
+            // Activar cuando inicia tracking
+            elements.startBtn.addEventListener('click', requestWakeLock);
+        }
+    </script>
+</body>
+</html>
